@@ -1,0 +1,174 @@
+openapi: 3.1.0
+info:
+  title: RepoLens API
+  version: 1.0.0
+  description: Stores versioned RepoLens quality reports and exposes project history.
+servers:
+  - url: /
+paths:
+  /health:
+    get:
+      operationId: health
+      responses:
+        '200':
+          description: Process is alive.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}
+  /ready:
+    get:
+      operationId: ready
+      responses:
+        '200': {description: Database is ready.}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects:
+    post:
+      operationId: createProject
+      security: [{AdminKey: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ProjectCreate'}}}
+      responses:
+        '201':
+          description: Project created.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Project'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/projects/{project_id}/tokens:
+    post:
+      operationId: createIngestionToken
+      security: [{AdminKey: []}]
+      parameters: [{$ref: '#/components/parameters/ProjectId'}]
+      responses:
+        '201':
+          description: Token secret, returned only once.
+          content: {application/json: {schema: {$ref: '#/components/schemas/TokenCreated'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/projects/{project_id}/runs:
+    post:
+      operationId: ingestRun
+      security: [{BearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/ProjectId'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RunCreate'}}}
+      responses:
+        '200': {description: Idempotent retry of an existing run., content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}
+        '201': {description: Run accepted., content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    get:
+      operationId: listRuns
+      security: [{BearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Ordered page, content: {application/json: {schema: {$ref: '#/components/schemas/RunPage'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/runs/{run_id}:
+    get:
+      operationId: getRun
+      security: [{BearerAuth: []}]
+      parameters: [{name: run_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}]
+      responses:
+        '200': {description: Run detail, content: {application/json: {schema: {$ref: '#/components/schemas/Run'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/projects/{project_id}/trends:
+    get:
+      operationId: getTrends
+      security: [{BearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200': {description: Historical scores and rule summary, content: {application/json: {schema: {$ref: '#/components/schemas/Trends'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/projects/{project_id}:
+    delete:
+      operationId: deleteProject
+      security: [{AdminKey: []}]
+      parameters: [{$ref: '#/components/parameters/ProjectId'}]
+      responses:
+        '204': {description: Project hidden and tokens revoked.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+components:
+  securitySchemes:
+    BearerAuth: {type: http, scheme: bearer, bearerFormat: RepoLens-ingestion-token}
+    AdminKey: {type: apiKey, in: header, name: X-Admin-Key}
+  parameters:
+    ProjectId: {name: project_id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+  schemas:
+    Uuid: {type: string, format: uuid}
+    Timestamp: {type: string, format: date-time}
+    Health: {type: object, required: [status], properties: {status: {type: string, enum: [ok, ready]}}}
+    ProjectCreate:
+      type: object
+      required: [name, slug]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        slug: {type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', maxLength: 64}
+        repository_url: {type: [string, 'null'], format: uri}
+    Project:
+      allOf:
+        - {$ref: '#/components/schemas/ProjectCreate'}
+        - type: object
+          required: [id, created_at]
+          properties: {id: {$ref: '#/components/schemas/Uuid'}, created_at: {$ref: '#/components/schemas/Timestamp'}}
+    TokenCreated:
+      type: object
+      required: [id, prefix, token, created_at]
+      properties: {id: {$ref: '#/components/schemas/Uuid'}, prefix: {type: string}, token: {type: string, minLength: 40}, created_at: {$ref: '#/components/schemas/Timestamp'}}
+    RuleResult:
+      type: object
+      required: [rule_id, status, points]
+      properties:
+        rule_id: {type: string, minLength: 1, maxLength: 128}
+        status: {type: string, enum: [passed, failed, skipped]}
+        points: {type: number}
+        evidence: {type: [object, array, string, 'null']}
+        guidance: {type: string}
+    RunCreate:
+      type: object
+      required: [commit_sha, branch, score, schema_version, scanned_at, results]
+      properties:
+        commit_sha: {type: string, pattern: '^[0-9a-fA-F]{40,64}$'}
+        branch: {type: string, minLength: 1, maxLength: 255}
+        score: {type: number, minimum: 0, maximum: 100}
+        schema_version: {type: string, enum: ['1']}
+        scanned_at: {$ref: '#/components/schemas/Timestamp'}
+        results: {type: array, maxItems: 10000, items: {$ref: '#/components/schemas/RuleResult'}}
+    Run:
+      allOf:
+        - {$ref: '#/components/schemas/RunCreate'}
+        - type: object
+          required: [id, project_id, received_at]
+          properties: {id: {$ref: '#/components/schemas/Uuid'}, project_id: {$ref: '#/components/schemas/Uuid'}, received_at: {$ref: '#/components/schemas/Timestamp'}}
+    RunPage:
+      type: object
+      required: [items, next_cursor]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/Run'}}, next_cursor: {type: [string, 'null']}}
+    Trends:
+      type: object
+      required: [project_id, points, rule_summary]
+      properties: {project_id: {$ref: '#/components/schemas/Uuid'}, points: {type: array, items: {type: object}}, rule_summary: {type: array, items: {type: object}}}
+    Error:
+      type: object
+      required: [error]
+      properties: {error: {type: object, required: [code, message, request_id], properties: {code: {type: string}, message: {type: string}, request_id: {type: string}, details: {type: array}}}}
+  responses:
+    BadRequest: {description: Invalid request., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Unauthorized: {description: Missing or invalid credentials., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    NotFound: {description: Resource not found., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Conflict: {description: Resource conflict., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Unprocessable: {description: Validation or unsupported schema failure., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    PayloadTooLarge: {description: Request body exceeds configured limit., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    RateLimited: {description: Ingestion rate limit exceeded., headers: {Retry-After: {schema: {type: integer}}}, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    ServiceUnavailable: {description: Dependency unavailable., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}

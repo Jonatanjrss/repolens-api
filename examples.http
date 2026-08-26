@@ -1,0 +1,16 @@
+### Liveness
+GET http://localhost:8000/health
+
+### Create project
+POST http://localhost:8000/v1/projects
+X-Admin-Key: local-admin-key
+Content-Type: application/json
+
+{"name":"Example project","slug":"example-project"}
+
+### Ingest a report (replace PROJECT_ID and TOKEN)
+POST http://localhost:8000/v1/projects/PROJECT_ID/runs
+Authorization: Bearer TOKEN
+Content-Type: application/json
+
+{"commit_sha":"0123456789abcdef0123456789abcdef01234567","branch":"main","score":90,"schema_version":"1","scanned_at":"2026-08-26T18:00:00Z","results":[]}

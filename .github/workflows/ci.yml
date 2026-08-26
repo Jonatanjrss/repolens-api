@@ -1,0 +1,24 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: repolens, POSTGRES_PASSWORD: repolens, POSTGRES_DB: repolens}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U repolens" --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -e '.[dev]'
+      - run: ruff check .
+      - run: mypy app
+      - run: alembic upgrade head
+        env: {REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens}
+      - run: RUN_INTEGRATION=1 pytest --cov=app --cov-fail-under=85
+        env: {REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@localhost:5432/repolens}
+      - run: docker build -t repolens-api .

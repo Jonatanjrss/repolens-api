@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: repolens
+      POSTGRES_PASSWORD: repolens
+      POSTGRES_DB: repolens
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U repolens"], interval: 2s, timeout: 2s, retries: 15}
+    ports: ["5432:5432"]
+  api:
+    build: .
+    environment:
+      REPOLENS_DATABASE_URL: postgresql+asyncpg://repolens:repolens@db:5432/repolens
+      REPOLENS_ADMIN_API_KEY: local-admin-key
+      PYTHONPATH: /app
+    depends_on: {db: {condition: service_healthy}}
+    ports: ["8000:8000"]
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
